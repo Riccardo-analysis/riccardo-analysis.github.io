@@ -521,7 +521,7 @@ const dbo={doc:p=>({set:d=>put(p,d),update:async d=>{await put(p,{...(getDoc(p)|
 const hex=()=>[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join('');
 const assets={upload:async(f,o)=>{const id=hex(),ty=(o&&o.type)||f.type;await tx('blobs',s=>s.put({b:f,type:ty,name:f.name},id));changed();return {id,contentType:ty,sizeBytes:f.size}},delete:async id=>{await tx('blobs',s=>s.delete(id));const t=Date.now();delTs['asset/'+id]=t;await tx('dts',s=>s.put(t,'asset/'+id));changed()}};
 // ---- Google Drive ----
-async function gfetch(url,opt){const r=await fetch(url,{...(opt||{}),headers:{...((opt||{}).headers||{}),Authorization:'Bearer '+tok}});if(r.status===401){tok=null;const e=new Error('auth');throw e}if(!r.ok){const e=new Error('drive '+r.status);e.status=r.status;throw e}return r}
+async function gfetch(url,opt){const r=await fetch(url,{...(opt||{}),headers:{...((opt||{}).headers||{}),Authorization:'Bearer '+tok}});if(r.status===401){tok=null;const e=new Error('auth');throw e}if(!r.ok){const e=new Error('drive '+r.status);e.status=r.status;try{const j=await r.clone().json();e.why=(j.error&&((j.error.errors&&j.error.errors[0]&&j.error.errors[0].reason)||j.error.message))||''}catch(x){}throw e}return r}
 const dj=async id=>(await gfetch(`${API}/files/${id}?alt=media`)).json();
 async function listAll(){let out=[],pt='';do{const r=await (await gfetch(`${API}/files?q=${encodeURIComponent("'"+folder+"' in parents and trashed=false")}&fields=nextPageToken,files(id,name,appProperties)&pageSize=1000${pt?'&pageToken='+pt:''}`)).json();out=out.concat(r.files||[]);pt=r.nextPageToken}while(pt);return out}
 async function ensureFolder(){if(folder)return;if(metaAll.folder){folder=metaAll.folder;return}
@@ -547,7 +547,7 @@ async function sync(){if(!tok||Date.now()>tokExp){if(metaAll.linked){SY.state='n
   rfiles={};list.filter(f=>f.name.startsWith('asset~')).forEach(f=>rfiles[f.name.slice(6)]={id:f.id,name:(f.appProperties||{}).name,type:(f.appProperties||{}).type});
   if(dirty)await putFile('data.json',JSON.stringify(rem),'application/json',{},dfile&&dfile.id);
   SY.state='ok';SY.last=new Date().toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});SY.msg=''}
- catch(e){if(e.message==='auth'){SY.state='need';arm()}else{if(e.status===404){folder=null;metaAll.folder=null;try{await tx('meta',s=>s.delete('folder'))}catch(x){}}SY.state='err';SY.msg='Errore di sincronizzazione ('+(e.status||'rete')+'). Riprover\u00f2 a breve.'}}
+ catch(e){if(e.message==='auth'){SY.state='need';arm()}else{if(e.status===404){folder=null;metaAll.folder=null;try{await tx('meta',s=>s.delete('folder'))}catch(x){}}SY.state='err';SY.msg='Errore di sincronizzazione ('+(e.status||'rete')+(e.why?': '+String(e.why).slice(0,140):'')+'). Riprover\u00f2 a breve.'}}
  busy=false;A.ui&&A.ui();if(again){again=false;setTimeout(sync,800)}}
 async function pullAsset(id){if(!tok)return null;try{await ensureFolder();if(!rfiles[id]){(await listAll()).filter(f=>f.name==='asset~'+id).forEach(f=>rfiles[id]={id:f.id,name:(f.appProperties||{}).name,type:(f.appProperties||{}).type})}const r=rfiles[id];if(!r)return null;const b=await (await gfetch(`${API}/files/${r.id}?alt=media`)).blob();const rec={b,type:r.type||b.type,name:r.name||''};await tx('blobs',s=>s.put(rec,id));return rec}catch(e){return null}}
 window.blobUrl=async id=>{let r=await getOne('blobs',id);if(!r)r=await pullAsset(id);return r?URL.createObjectURL(new Blob([r.b],{type:r.type})):null};
